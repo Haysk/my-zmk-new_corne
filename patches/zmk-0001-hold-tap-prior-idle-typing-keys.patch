@@ -1,0 +1,55 @@
+diff --git a/app/src/behaviors/behavior_hold_tap.c b/app/src/behaviors/behavior_hold_tap.c
+index 8484ae2..6bc82e2 100644
+--- a/app/src/behaviors/behavior_hold_tap.c
++++ b/app/src/behaviors/behavior_hold_tap.c
+@@ -17,6 +17,7 @@
+ #include <zmk/event_manager.h>
+ #include <zmk/events/position_state_changed.h>
+ #include <zmk/events/keycode_state_changed.h>
++#include <zmk/hid.h>
+ #include <zmk/behavior.h>
+ 
+ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+@@ -794,12 +795,41 @@ static int position_state_changed_listener(const zmk_event_t *eh) {
+     return ZMK_EV_EVENT_CAPTURED;
+ }
+ 
++// Patch my-zmk-new_corne : touches de frappe au sens du Flow Tap de QMK
++// (codes HID, quel que soit le layout de l'OS) : lettres, espace, , . ; /
++static bool is_typing_keycode(const struct zmk_keycode_state_changed *ev) {
++    if (zmk_hid_get_explicit_mods() & (MOD_LCTL | MOD_RCTL | MOD_LGUI | MOD_RGUI | MOD_LALT)) {
++        return false; // raccourci en cours
++    }
++    if (ev->usage_page != HID_USAGE_KEY) {
++        return false;
++    }
++    switch (ev->keycode) {
++    case 0x04 ... 0x1D: // A..Z
++    case 0x2C:          // espace
++    case 0x33:          // ; (m en AZERTY)
++    case 0x36:          // , (; en AZERTY)
++    case 0x37:          // . (: en AZERTY)
++    case 0x38:          // / (! en AZERTY)
++        return true;
++    }
++    return false;
++}
++
+ static int keycode_state_changed_listener(const zmk_event_t *eh) {
+     // we want to catch layer-up events too... how?
+     struct zmk_keycode_state_changed *ev = as_zmk_keycode_state_changed(eh);
+ 
+     if (ev->state && !is_mod(ev->usage_page, ev->keycode)) {
+-        store_last_tapped(ev->timestamp);
++        // Patch my-zmk-new_corne : require-prior-idle-ms ne compte qu'apres une
++        // touche de frappe. Apres Suppr, une fleche, Entree ou un raccourci,
++        // un home row mod enchaine aussitot peut etre maintenu.
++        if (is_typing_keycode(ev)) {
++            store_last_tapped(ev->timestamp);
++        } else if (ev->timestamp > last_tapped.timestamp) {
++            last_tapped.position = INT32_MIN;
++            last_tapped.timestamp = INT32_MIN;
++        }
+     }
+ 
+     if (undecided_hold_tap == NULL) {
